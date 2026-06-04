@@ -1,0 +1,229 @@
+import pygame
+import random
+import sys
+
+pygame.init()
+
+# ==================== НАСТРОЙКИ ====================
+GRID_SIZE = 20
+CELL_SIZE = 26
+GAME_WIDTH = GRID_SIZE * CELL_SIZE
+PANEL_W = 210
+WIDTH = GAME_WIDTH + PANEL_W * 2
+HEIGHT = GAME_WIDTH + 110
+
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("🐍 Snake Deluxe")
+clock = pygame.time.Clock()
+
+font = pygame.font.SysFont("consolas", 17)
+font_bold = pygame.font.SysFont("consolas", 19, bold=True)
+font_big = pygame.font.SysFont("consolas", 42)
+font_title = pygame.font.SysFont("consolas", 52, bold=True)
+
+# Цвета
+BG = (10, 10, 20)
+PANEL = (16, 16, 32)
+GRID_C = (35, 35, 55)
+HEAD_C = (80, 255, 110)
+BODY_C = (40, 220, 80)
+FOOD_C = (255, 70, 70)
+GOLD_C = (255, 215, 0)
+
+class SnakeGame:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.snake = [(10,10),(9,10),(8,10)]
+        self.dir = (1, 0)
+        self.next_dir = (1, 0)
+        self.food = (15, 15)
+        self.food_golden = False
+        self.score = 0
+        self.apples = 180
+        self.best_score = 0
+        self.speed = 10
+        self.game_over = False
+        self.paused = False
+        self.running = False
+
+        # Апгрейды
+        self.upgrades = {
+            "speed": 0, "growth": 0, "magnet": 0,
+            "golden": 0, "scorer": 0, "multi": 0
+        }
+
+    def spawn_food(self):
+        while True:
+            self.food = (random.randint(0, GRID_SIZE-1), random.randint(0, GRID_SIZE-1))
+            if self.food not in self.snake: break
+        self.food_golden = random.random() < 0.12 + self.upgrades["golden"] * 0.04
+
+game = SnakeGame()
+
+def draw_text(text, x, y, color=(220,220,255), size="normal", center=False):
+    f = font_big if size == "big" else font_bold if size == "bold" else font
+    surf = f.render(text, True, color)
+    rect = surf.get_rect()
+    if center:
+        rect.center = (x, y)
+    else:
+        rect.topleft = (x, y)
+    screen.blit(surf, rect)
+
+# ===================== ОСНОВНОЙ ЦИКЛ =====================
+while True:
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            pygame.quit()
+            sys.exit()
+
+        if event.type == pygame.KEYDOWN:
+            if game.game_over:
+                if event.key in (pygame.K_r, pygame.K_SPACE):
+                    game.reset()
+                    game.spawn_food()
+                continue
+
+            if event.key == pygame.K_p:
+                game.paused = not game.paused
+
+            # Управление направлением
+            if event.key in (pygame.K_UP, pygame.K_w):    game.next_dir = (0, -1)
+            if event.key in (pygame.K_DOWN, pygame.K_s):  game.next_dir = (0, 1)
+            if event.key in (pygame.K_LEFT, pygame.K_a):  game.next_dir = (-1, 0)
+            if event.key in (pygame.K_RIGHT, pygame.K_d): game.next_dir = (1, 0)
+
+            if event.key == pygame.K_RETURN and not game.running:
+                game.running = True
+                game.spawn_food()
+
+    # ==================== ЛОГИКА ====================
+    if game.running and not game.game_over and not game.paused:
+        game.dir = game.next_dir
+        head = game.snake[0]
+        new_head = (head[0] + game.dir[0], head[1] + game.dir[1])
+
+        # Смерть от стены
+        if not (0 <= new_head[0] < GRID_SIZE and 0 <= new_head[1] < GRID_SIZE):
+            game.game_over = True
+            if game.score > game.best_score:
+                game.best_score = game.score
+            continue
+
+        if new_head in game.snake:
+            game.game_over = True
+            if game.score > game.best_score:
+                game.best_score = game.score
+            continue
+
+        game.snake.insert(0, new_head)
+
+        ate = False
+        if new_head == game.food:
+            ate = True
+            points = 5 if game.food_golden else 1
+            game.score += points + game.upgrades["scorer"] * 2
+            game.apples += 3 if game.food_golden else 1
+
+            # Дополнительный рост
+            for _ in range(game.upgrades["growth"] + 1):
+                game.snake.append(game.snake[-1])
+
+            if game.score % 6 == 0 and game.speed < 26:
+                game.speed += 1
+
+            game.spawn_food()
+
+        if not ate:
+            game.snake.pop()
+
+    # ==================== ОТРИСОВКА ====================
+    screen.fill(BG)
+
+    # Левая панель - МАГАЗИН
+    pygame.draw.rect(screen, PANEL, (0, 0, PANEL_W, HEIGHT))
+    draw_text("🏪 МАГАЗИН", PANEL_W//2, 25, (80, 255, 180), "bold", center=True)
+
+    upgrades_list = [
+        ("⚡ Скорость", "speed", 25),
+        ("🌱 Рост", "growth", 35),
+        ("🧲 Магнит", "magnet", 30),
+        ("🌟 Золотые", "golden", 50),
+        ("🎯 Счёт", "scorer", 40),
+        ("✨ Мульти", "multi", 45)
+    ]
+
+    for i, (name, key, base_cost) in enumerate(upgrades_list):
+        level = game.upgrades[key]
+        cost = base_cost * (level + 1)
+        color = (100, 255, 140) if game.apples >= cost else (100, 100, 100)
+        draw_text(f"{name}  Lv.{level}", 20, 80 + i*32, color)
+        draw_text(f"{cost}🍎", PANEL_W - 70, 80 + i*32, (255, 215, 80))
+
+    # Игровое поле
+    gx = PANEL_W
+    for x in range(0, GAME_WIDTH, CELL_SIZE):
+        pygame.draw.line(screen, GRID_C, (gx + x, 0), (gx + x, GAME_WIDTH))
+    for y in range(0, GAME_WIDTH, CELL_SIZE):
+        pygame.draw.line(screen, GRID_C, (gx, y), (gx + GAME_WIDTH, y))
+
+    # Змейка
+    for i, (x, y) in enumerate(game.snake):
+        r = pygame.Rect(gx + x*CELL_SIZE + 2, y*CELL_SIZE + 2, CELL_SIZE-4, CELL_SIZE-4)
+        color = HEAD_C if i == 0 else BODY_C
+        pygame.draw.rect(screen, color, r, border_radius=6)
+
+    # Еда
+    fx, fy = game.food
+    fr = pygame.Rect(gx + fx*CELL_SIZE + 4, fy*CELL_SIZE + 4, CELL_SIZE-8, CELL_SIZE-8)
+    if game.food_golden:
+        pygame.draw.rect(screen, GOLD_C, fr, border_radius=8)
+    else:
+        pygame.draw.rect(screen, FOOD_C, fr, border_radius=8)
+
+    # Правая панель - СТАТИСТИКА
+    pygame.draw.rect(screen, PANEL, (WIDTH - PANEL_W, 0, PANEL_W, HEIGHT))
+    draw_text("📊 СТАТИСТИКА", WIDTH - PANEL_W//2, 25, (80, 255, 180), "bold", center=True)
+
+    stats = [
+        f"Счёт: {game.score}",
+        f"Яблоки: {game.apples}",
+        f"Рекорд: {game.best_score}",
+        f"Скорость: {game.speed}",
+        f"Длина змейки: {len(game.snake)}",
+        "",
+        "Активные бонусы:",
+        f"   Рост +{game.upgrades['growth']}",
+        f"   Золото +{game.upgrades['golden']*4}%",
+        f"   Очки +{game.upgrades['scorer']*15}%"
+    ]
+
+    for i, line in enumerate(stats):
+        draw_text(line, WIDTH - PANEL_W + 20, 75 + i*26)
+
+    # Верхний HUD
+    pygame.draw.rect(screen, (12, 12, 28), (0, GAME_WIDTH, WIDTH, 110))
+    draw_text("🐍 SNAKE DELUXE", WIDTH//2, GAME_WIDTH + 25, (80, 255, 160), "bold", center=True)
+
+    if not game.running:
+        s = pygame.Surface((GAME_WIDTH, GAME_WIDTH))
+        s.set_alpha(160)
+        s.fill((0,0,0))
+        screen.blit(s, (PANEL_W, 0))
+        draw_text("НАЖМИ ENTER", WIDTH//2, GAME_WIDTH//2, (100,255,200), "big", center=True)
+
+    if game.paused:
+        draw_text("ПАУЗА", WIDTH//2, GAME_WIDTH//2, (255,255,100), "big", center=True)
+
+    if game.game_over:
+        s = pygame.Surface((GAME_WIDTH, GAME_WIDTH))
+        s.set_alpha(210)
+        s.fill((30,0,0))
+        screen.blit(s, (PANEL_W, 0))
+        draw_text("GAME OVER", WIDTH//2, GAME_WIDTH//2 - 30, (255, 60, 60), "big", center=True)
+        draw_text(f"Счёт: {game.score}", WIDTH//2, GAME_WIDTH//2 + 30, (255, 200, 100), center=True)
+
+    pygame.display.flip()
+    clock.tick(game.speed)
