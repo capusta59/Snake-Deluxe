@@ -1,0 +1,1634 @@
+"""
+╔══════════════════════════════════════════════════════════╗
+║          SNAKE DELUXE  — Python / Pygame Edition         ║
+║  Полная версия с магазином, мирами, питомцами, боссом    ║
+╚══════════════════════════════════════════════════════════╝
+Запуск:
+    pip install pygame
+    python snake_deluxe.py
+"""
+
+import pygame
+import sys
+import json
+import math
+import random
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+# ──────────────────────────────────────────────
+#  КОНСТАНТЫ
+# ──────────────────────────────────────────────
+GRID        = 20          # клеток по каждой оси
+WIN_W       = 1200
+WIN_H       = 760
+SHOP_W      = 240
+STATS_W     = 200
+CANVAS_SIZE = WIN_H - 100  # ~660 — корректируется при resize
+CELL        = CANVAS_SIZE // GRID
+FPS         = 60
+SAVE_FILE   = "snake_deluxe_save.json"
+
+# Цвета
+C = {
+    "bg":        (10,  12,  20),
+    "panel":     (14,  16,  28),
+    "border":    (30,  34,  60),
+    "accent":    (57, 255,  20),   # neon green
+    "gold":      (255,215,   0),
+    "red":       (255,  68,  68),
+    "blue":      (0,  200, 255),
+    "purple":    (168, 85, 247),
+    "pink":      (255, 130, 200),
+    "white":     (220, 230, 255),
+    "dim":       (80,  90, 120),
+    "text":      (180, 195, 220),
+    "food":      (255,  60,  60),
+    "food_glow": (255, 120,  60),
+    "gold_food": (255, 210,  50),
+}
+
+# ──────────────────────────────────────────────
+#  ДАННЫЕ: МИРЫ
+# ──────────────────────────────────────────────
+WORLDS = [
+    {"id": "classic",  "name": "Классик",   "bg": (5,5,16),    "grid": (20,22,40),  "border": (57,255,20),  "apple_mult": 1.0,  "score_mult": 1.0,  "cost": 0},
+    {"id": "moon",     "name": "Луна",      "bg": (8,8,20),    "grid": (25,28,50),  "border": (150,150,255),"apple_mult": 1.1,  "score_mult": 1.05, "cost": 80},
+    {"id": "sakura",   "name": "Сакура",    "bg": (20,8,18),   "grid": (45,20,35),  "border": (255,100,200),"apple_mult": 1.15, "score_mult": 1.1,  "cost": 100},
+    {"id": "ocean",    "name": "Океан",     "bg": (4,14,22),   "grid": (10,30,45),  "border": (0,200,255),  "apple_mult": 1.2,  "score_mult": 1.1,  "cost": 120},
+    {"id": "galaxy",   "name": "Галактика", "bg": (5,0,12),    "grid": (18,5,28),   "border": (170,100,255),"apple_mult": 1.25, "score_mult": 1.15, "cost": 180},
+]
+
+# ──────────────────────────────────────────────
+#  ДАННЫЕ: СКИНЫ
+# ──────────────────────────────────────────────
+SKINS = [
+    {"id": "classic", "name": "Классик",  "head": (80,220,80),  "body": [(60,180,60),(45,150,45),(30,120,30)],   "cost": 0},
+    {"id": "fire",    "name": "Огонь",    "head": (255,120,20), "body": [(220,80,10),(180,50,5),(140,30,0)],     "cost": 40},
+    {"id": "ice",     "name": "Лёд",      "head": (160,220,255),"body": [(120,180,220),(90,150,200),(60,120,180)],"cost": 60},
+    {"id": "gold",    "name": "Золото",   "head": (255,215,0),  "body": [(220,180,0),(190,150,0),(160,120,0)],   "cost": 100},
+    {"id": "neon",    "name": "Неон",     "head": (57,255,20),  "body": [(40,200,15),(25,160,10),(15,120,5)],    "cost": 150},
+    {"id": "dark",    "name": "Тьма",     "head": (120,0,200),  "body": [(90,0,160),(65,0,130),(45,0,100)],      "cost": 120},
+    {"id": "cyber",   "name": "Кибер",    "head": (0,255,255),  "body": [(0,200,200),(0,150,160),(0,100,130)],   "cost": 250},
+    {"id": "blood",   "name": "Крипт",    "head": (200,20,20),  "body": [(160,15,15),(130,10,10),(100,5,5)],     "cost": 0, "pass_only": True},
+]
+
+# ──────────────────────────────────────────────
+#  ДАННЫЕ: АПГРЕЙДЫ
+# ──────────────────────────────────────────────
+UPGRADES = [
+    {"id": "speed",    "name": "⚡ Скорость",   "desc": "Выше нач. скорость",  "max": 10, "costs": [15,25,40,60,90,130,180,250,340,460], "eff": lambda l: 1+(l*0.05)},
+    {"id": "accel",    "name": "🚀 Разгон",      "desc": "Медленнее ускоряется","max": 8,  "costs": [20,40,70,110,160,230,320,440],       "eff": lambda l: l*0.06},
+    {"id": "length",   "name": "📏 Длина",       "desc": "Начальная длина +1",  "max": 5,  "costs": [30,60,100,160,240],                  "eff": lambda l: l},
+    {"id": "growth",   "name": "🌱 Рост",        "desc": "+1 к росту при еде", "max": 5,  "costs": [25,50,85,130,200],                   "eff": lambda l: l},
+    {"id": "magnet",   "name": "🧲 Магнит",      "desc": "Притягивает яблоки", "max": 5,  "costs": [50,100,180,280,400],                 "eff": lambda l: l*2},
+    {"id": "harvest",  "name": "🌾 Урожай",      "desc": "Шанс +1 яблоко",     "max": 8,  "costs": [35,70,120,180,260,360,480,630],      "eff": lambda l: l*0.05},
+    {"id": "scorer",   "name": "🎯 Очки",        "desc": "+5% к очкам",        "max": 10, "costs": [20,40,65,100,145,200,270,355,455,570],"eff": lambda l: 1+(l*0.05)},
+    {"id": "combo",    "name": "🔥 Комбо",       "desc": "+множитель в серии", "max": 5,  "costs": [60,120,200,310,450],                 "eff": lambda l: l*0.1},
+    {"id": "richsoil", "name": "💎 Богатая почва","desc": "+% яблок",           "max": 8,  "costs": [45,90,150,220,310,420,550,710],      "eff": lambda l: 1+(l*0.04)},
+    {"id": "golden",   "name": "⭐ Золото",      "desc": "+% золотых яблок",   "max": 5,  "costs": [80,160,260,390,560],                 "eff": lambda l: l*0.02},
+    {"id": "armor",    "name": "🛡️ Броня",       "desc": "Шанс пережить удар", "max": 3,  "costs": [150,300,500],                        "eff": lambda l: l*0.15},
+    {"id": "regen",    "name": "❤️ Реген",       "desc": "Жизнь за N яблок",   "max": 3,  "costs": [200,400,700],                        "eff": lambda l: 30-l*8},
+    {"id": "multi",    "name": "✖️ Множитель",   "desc": "+% ко всем яблокам", "max": 10, "costs": [30,60,100,150,210,280,360,450,560,680],"eff": lambda l: 1+(l*0.03)},
+    {"id": "burst",    "name": "💥 Взрыв",       "desc": "Шанс ×3 яблок",      "max": 5,  "costs": [70,140,230,350,500],                 "eff": lambda l: l*0.04},
+]
+
+# ──────────────────────────────────────────────
+#  ДАННЫЕ: ПИТОМЦЫ
+# ──────────────────────────────────────────────
+RARITY_COLORS = {
+    "common":    (150,150,150),
+    "rare":      (70, 130, 255),
+    "epic":      (168, 85, 247),
+    "legendary": (255,165,  0),
+    "mythic":    (255, 80, 160),
+}
+
+PETS = [
+    {"id":"cat",     "name":"Котик",      "emoji":"🐱","rarity":"common",    "buff":"+8% яблок",       "apple_mult":1.08},
+    {"id":"bunny",   "name":"Зайка",      "emoji":"🐰","rarity":"common",    "buff":"Медл. ускорение", "apple_mult":1.0},
+    {"id":"hamster", "name":"Хомяк",      "emoji":"🐹","rarity":"common",    "buff":"+5% яблок",       "apple_mult":1.05},
+    {"id":"chick",   "name":"Цыплёнок",   "emoji":"🐥","rarity":"common",    "buff":"+6% яблок",       "apple_mult":1.06},
+    {"id":"owl",     "name":"Сова",       "emoji":"🦉","rarity":"rare",      "buff":"+25% очков",      "apple_mult":1.0, "score_mult":1.25},
+    {"id":"fox",     "name":"Лис",        "emoji":"🦊","rarity":"rare",      "buff":"+12% яблок",      "apple_mult":1.12},
+    {"id":"dragon",  "name":"Дракон",     "emoji":"🐲","rarity":"rare",      "buff":"+15% скорость",   "apple_mult":1.0},
+    {"id":"turtle",  "name":"Черепаха",   "emoji":"🐢","rarity":"rare",      "buff":"+15% яблок",      "apple_mult":1.15},
+    {"id":"robot",   "name":"Робот",      "emoji":"🤖","rarity":"epic",      "buff":"+20% яблок",      "apple_mult":1.20},
+    {"id":"unicorn", "name":"Единорог",   "emoji":"🦄","rarity":"epic",      "buff":"+2 роста",        "apple_mult":1.0, "growth":2},
+    {"id":"phoenix", "name":"Феникс",     "emoji":"🦅","rarity":"epic",      "buff":"+30% яблок",      "apple_mult":1.30},
+    {"id":"tiger",   "name":"Тигр",       "emoji":"🐯","rarity":"legendary", "buff":"+35% яблок",      "apple_mult":1.35},
+    {"id":"wolf",    "name":"Волк",       "emoji":"🐺","rarity":"legendary", "buff":"+40% яблок",      "apple_mult":1.40},
+    {"id":"idragon", "name":"Лёд. дракон","emoji":"🐉","rarity":"legendary", "buff":"+2 длины",        "apple_mult":1.0, "growth":2},
+    {"id":"firebird","name":"Ог. феникс", "emoji":"🔥","rarity":"mythic",    "buff":"+50% яблок",      "apple_mult":1.50},
+    {"id":"golduni", "name":"Зол. единорог","emoji":"⭐","rarity":"mythic",  "buff":"+50%+стены",      "apple_mult":1.50, "wall_pass":True},
+    {"id":"chaos",   "name":"Хаос-дракон","emoji":"💀","rarity":"mythic",    "buff":"+50%+стены",      "apple_mult":1.50, "wall_pass":True},
+]
+
+EGG_TYPES = {
+    "basic":   {"cost": 50,   "chances": {"common":0.70,"rare":0.25,"epic":0.05,"legendary":0,"mythic":0}},
+    "rare":    {"cost": 150,  "chances": {"common":0.30,"rare":0.45,"epic":0.20,"legendary":0.05,"mythic":0}},
+    "epic":    {"cost": 400,  "chances": {"common":0,"rare":0.30,"epic":0.45,"legendary":0.22,"mythic":0.03}},
+    "mythic":  {"cost": 1200, "chances": {"common":0,"rare":0,"epic":0.20,"legendary":0.55,"mythic":0.25}},
+}
+
+# ──────────────────────────────────────────────
+#  ДАННЫЕ: БОССЫ
+# ──────────────────────────────────────────────
+BOSSES = [
+    {"name":"👾 СЛИЗЕНЬ",  "hp":80,  "reward":30,  "color":(200,68,255), "speed":1.8},
+    {"name":"💀 СКЕЛЕТ",   "hp":120, "reward":50,  "color":(180,180,180),"speed":1.6},
+    {"name":"🐲 ДРАКОН",   "hp":200, "reward":80,  "color":(255,100,0),  "speed":1.4},
+    {"name":"🤖 РОБОТ",    "hp":300, "reward":120, "color":(0,200,255),  "speed":1.2},
+    {"name":"👿 ДЕМОН",    "hp":450, "reward":200, "color":(255,0,68),   "speed":1.0},
+]
+
+# ──────────────────────────────────────────────
+#  ПРОМОКОДЫ
+# ──────────────────────────────────────────────
+PROMO_CODES = {
+    "APPLE50":   {"type":"apples","amount":50,   "desc":"50 яблок"},
+    "LUCKY":     {"type":"apples","amount":100,  "desc":"100 яблок"},
+    "UPDATE1":   {"type":"apples","amount":200,  "desc":"200 яблок"},
+    "MOELOGOVO": {"type":"apples","amount":1000, "desc":"1000 яблок"},
+}
+
+# ──────────────────────────────────────────────
+#  СОСТОЯНИЕ ИГРЫ
+# ──────────────────────────────────────────────
+def default_state():
+    return {
+        "apples": 0,
+        "total_apples": 0,
+        "best_score": 0,
+        "prestige_level": 0,
+        "prestige_mult": 1.0,
+        "upgrades": {u["id"]: 0 for u in UPGRADES},
+        "owned_skins": ["classic"],
+        "equipped_skin": "classic",
+        "owned_worlds": ["classic"],
+        "equipped_world": "classic",
+        "owned_pets": [],
+        "active_pets": [],
+        "used_promos": [],
+        "pity_counter": 0,
+        "boss_wave": 1,
+        "boss_pass_xp": 0,
+        "boss_pass_level": 0,
+        "boss_wins": 0,
+    }
+
+# ──────────────────────────────────────────────
+#  УТИЛИТЫ
+# ──────────────────────────────────────────────
+def lerp_color(c1, c2, t):
+    return tuple(int(c1[i] + (c2[i]-c1[i])*t) for i in range(3))
+
+def draw_rounded_rect(surf, color, rect, radius=10, border=0, border_color=None):
+    pygame.draw.rect(surf, color, rect, border_radius=radius)
+    if border and border_color:
+        pygame.draw.rect(surf, border_color, rect, border, border_radius=radius)
+
+def wrap_text(font, text, max_w):
+    words = text.split()
+    lines, line = [], ""
+    for w in words:
+        test = (line+" "+w).strip()
+        if font.size(test)[0] <= max_w:
+            line = test
+        else:
+            if line: lines.append(line)
+            line = w
+    if line: lines.append(line)
+    return lines
+
+# ──────────────────────────────────────────────
+#  FONT MANAGER
+# ──────────────────────────────────────────────
+class Fonts:
+    def __init__(self):
+        pygame.font.init()
+        self.sm  = pygame.font.SysFont("monospace", 11, bold=True)
+        self.md  = pygame.font.SysFont("monospace", 13, bold=True)
+        self.lg  = pygame.font.SysFont("monospace", 16, bold=True)
+        self.xl  = pygame.font.SysFont("monospace", 22, bold=True)
+        self.xxl = pygame.font.SysFont("monospace", 32, bold=True)
+        self.hud = pygame.font.SysFont("monospace", 14, bold=True)
+
+fonts: Fonts = None  # инициализируется после pygame.init()
+
+# ──────────────────────────────────────────────
+#  ЧАСТИЦЫ
+# ──────────────────────────────────────────────
+@dataclass
+class Particle:
+    x: float
+    y: float
+    vx: float
+    vy: float
+    life: float
+    max_life: float
+    color: tuple
+    size: float
+
+    def update(self, dt):
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.vy += 50 * dt  # gravity
+        self.life -= dt
+
+    def draw(self, surf, ox, oy):
+        alpha = max(0, self.life / self.max_life)
+        s = max(1, int(self.size * alpha))
+        c = tuple(int(ch * alpha) for ch in self.color)
+        pygame.draw.circle(surf, c, (int(self.x+ox), int(self.y+oy)), s)
+
+# ──────────────────────────────────────────────
+#  ОСНОВНОЙ КЛАСС ИГРЫ
+# ──────────────────────────────────────────────
+class SnakeDeluxe:
+    def __init__(self):
+        pygame.init()
+        pygame.display.set_caption("🐍 Snake Deluxe")
+        self.screen = pygame.display.set_mode((WIN_W, WIN_H), pygame.RESIZABLE)
+        self.clock  = pygame.time.Clock()
+        global fonts
+        fonts = Fonts()
+
+        self.state   = default_state()
+        self.load_game()
+
+        # ── Игровые переменные
+        self.reset_game()
+
+        # ── UI
+        self.shop_tab    = "upgrades"   # upgrades / skins / worlds / pets / prestige
+        self.shop_scroll = 0
+        self.msg         = ""
+        self.msg_timer   = 0.0
+        self.notifications = []  # [(text, timer)]
+
+        # ── Режимы
+        self.mode        = "menu"   # menu / game / shop / boss / gacha / promo
+        self.prev_mode   = "menu"
+        self.anim_t      = 0.0
+
+        # ── Босс
+        self.boss_running   = False
+        self.boss_snake     = []
+        self.boss_dir       = (1, 0)
+        self.boss_next_dir  = (1, 0)
+        self.boss_foods     = []
+        self.boss_entity    = None
+        self.boss_lives     = 3
+        self.boss_score     = 0
+        self.boss_tick_acc  = 0.0
+
+        # ── Гача
+        self.gacha_result   = None
+        self.gacha_anim     = 0.0
+
+        # ── Промокод
+        self.promo_input    = ""
+        self.promo_msg      = ""
+
+        # ── Частицы
+        self.particles: list[Particle] = []
+
+        # ── Таймер игры
+        self.tick_acc    = 0.0
+        self.food_anim   = 0.0
+        self.idle_anim   = 0.0
+        self.combo       = 0
+        self.combo_timer = 0.0
+
+        # Размер канваса
+        self.canvas_size = 0
+        self.cell        = 0
+        self.canvas_x    = 0
+        self.canvas_y    = 0
+        self.recalc_layout()
+
+    # ── Расчёт расположения канваса
+    def recalc_layout(self):
+        w, h = self.screen.get_size()
+        avail = h - 80  # топбар
+        cs = min(avail - 20, w - SHOP_W - STATS_W - 40)
+        cs = (cs // GRID) * GRID
+        self.canvas_size = max(cs, GRID * 8)
+        self.cell        = self.canvas_size // GRID
+        self.canvas_x    = SHOP_W + (w - SHOP_W - STATS_W - self.canvas_size) // 2
+        self.canvas_y    = 60 + (avail - self.canvas_size) // 2
+
+    # ── Сохранение / загрузка
+    def save_game(self):
+        try:
+            with open(SAVE_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.state, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def load_game(self):
+        if os.path.exists(SAVE_FILE):
+            try:
+                with open(SAVE_FILE, encoding="utf-8") as f:
+                    data = json.load(f)
+                # Слияние с дефолтным (защита от новых полей)
+                for k, v in data.items():
+                    self.state[k] = v
+                # Гарантируем все ключи апгрейдов
+                for u in UPGRADES:
+                    if u["id"] not in self.state["upgrades"]:
+                        self.state["upgrades"][u["id"]] = 0
+            except Exception:
+                pass
+
+    # ── Сброс игры
+    def reset_game(self):
+        start_len = 3 + self.state["upgrades"].get("length", 0)
+        mid = GRID // 2
+        self.snake   = [{"x": mid-i, "y": mid} for i in range(start_len)]
+        self.dir     = (1, 0)
+        self.next_dir= (1, 0)
+        self.score   = 0
+        self.foods   = []
+        self.running = False
+        self.paused  = False
+        self.game_over_flag = False
+        self.shield_used = False
+        self.regen_counter = 0
+        self.combo   = 0
+        self.combo_timer = 0.0
+        self.spawn_food()
+        if random.random() < 0.15:
+            self.spawn_food(golden=True)
+
+    # ── Спавн еды
+    def spawn_food(self, golden=False):
+        occupied = {(s["x"], s["y"]) for s in self.snake}
+        occupied |= {(f["x"], f["y"]) for f in self.foods}
+        for _ in range(200):
+            x = random.randint(0, GRID-1)
+            y = random.randint(0, GRID-1)
+            if (x,y) not in occupied:
+                self.foods.append({"x": x, "y": y, "golden": golden,
+                                   "anim": random.uniform(0, math.pi*2)})
+                return
+
+    # ── Скорость (мс на тик)
+    def get_speed_ms(self):
+        base = 200
+        lvl  = self.state["upgrades"].get("speed", 0)
+        mult = 1 + lvl * 0.06
+        # Ускорение по длине
+        accel_lvl = self.state["upgrades"].get("accel", 0)
+        accel = 1 + len(self.snake) * accel_lvl * 0.004
+        return max(60, int(base / (mult * accel)))
+
+    # ── Получить мир
+    def get_world(self):
+        wid = self.state.get("equipped_world", "classic")
+        return next((w for w in WORLDS if w["id"]==wid), WORLDS[0])
+
+    # ── Получить скин
+    def get_skin(self):
+        sid = self.state.get("equipped_skin", "classic")
+        return next((s for s in SKINS if s["id"]==sid), SKINS[0])
+
+    # ── Буст от питомцев
+    def get_pet_apple_mult(self):
+        mult = 1.0
+        for pid in self.state.get("active_pets", []):
+            pet = next((p for p in PETS if p["id"]==pid), None)
+            if pet:
+                mult *= pet.get("apple_mult", 1.0)
+        return mult
+
+    def has_wall_pass(self):
+        for pid in self.state.get("active_pets", []):
+            pet = next((p for p in PETS if p["id"]==pid), None)
+            if pet and pet.get("wall_pass"):
+                return True
+        return False
+
+    # ── Уведомление
+    def notify(self, text, color=None):
+        self.notifications.append({"text": text, "timer": 2.5,
+                                   "color": color or C["accent"]})
+
+    # ── Частицы взрыва
+    def spawn_particles(self, x, y, color, n=12):
+        for _ in range(n):
+            ang = random.uniform(0, math.pi*2)
+            spd = random.uniform(50, 200)
+            self.particles.append(Particle(
+                x=x, y=y,
+                vx=math.cos(ang)*spd, vy=math.sin(ang)*spd,
+                life=random.uniform(0.4, 1.0),
+                max_life=1.0,
+                color=color,
+                size=random.uniform(2, 6),
+            ))
+
+    # ═════════════════════════════════════════
+    #  ИГРОВОЙ ТИК
+    # ═════════════════════════════════════════
+    def game_tick(self):
+        if not self.running or self.paused or self.game_over_flag:
+            return
+
+        self.dir = self.next_dir
+        head = self.snake[0]
+        nx = (head["x"] + self.dir[0]) % GRID
+        ny = (head["y"] + self.dir[1]) % GRID
+
+        # Стена без прохода
+        if not self.has_wall_pass():
+            if head["x"] + self.dir[0] < 0 or head["x"] + self.dir[0] >= GRID or \
+               head["y"] + self.dir[1] < 0 or head["y"] + self.dir[1] >= GRID:
+                self.trigger_death()
+                return
+
+        # Столкновение с собой
+        for seg in self.snake[1:]:
+            if seg["x"] == nx and seg["y"] == ny:
+                armor = self.state["upgrades"].get("armor", 0)
+                if armor > 0 and not self.shield_used and random.random() < armor*0.15:
+                    self.shield_used = True
+                    self.notify("🛡️ Броня!", C["blue"])
+                    break
+                self.trigger_death()
+                return
+
+        new_head = {"x": nx, "y": ny}
+        self.snake.insert(0, new_head)
+
+        # Съели яблоко?
+        eaten = None
+        for f in self.foods:
+            if f["x"] == nx and f["y"] == ny:
+                eaten = f
+                break
+
+        if eaten:
+            self.foods.remove(eaten)
+            # Подсчёт яблок
+            base = 5 if eaten["golden"] else 1
+            world  = self.get_world()
+            rich   = 1 + self.state["upgrades"].get("richsoil", 0)*0.04
+            multi  = 1 + self.state["upgrades"].get("multi", 0)*0.03
+            burst_chance = self.state["upgrades"].get("burst", 0) * 0.04
+            burst_mult = 3 if random.random() < burst_chance else 1
+            harvest_chance = self.state["upgrades"].get("harvest", 0)*0.05
+            harvest = 1 if random.random() < harvest_chance else 0
+
+            earned = int(base * world["apple_mult"] * rich * multi *
+                         burst_mult * self.get_pet_apple_mult()) + harvest
+
+            if eaten["golden"]:
+                self.notify(f"🌟 Золотое! +{earned}", C["gold"])
+                self.spawn_particles(nx*self.cell+self.canvas_x, ny*self.cell+self.canvas_y, C["gold"])
+
+            self.state["apples"] += earned
+            self.state["total_apples"] += earned
+
+            # Очки с комбо
+            scorer = 1 + self.state["upgrades"].get("scorer", 0)*0.05
+            combo_mult = 1 + min(self.combo, 20)*self.state["upgrades"].get("combo", 0)*0.1
+            pts = int(base * 10 * scorer * combo_mult * world["score_mult"])
+            self.score += pts
+            self.combo += 1
+            self.combo_timer = 3.0
+
+            if self.score > self.state["best_score"]:
+                self.state["best_score"] = self.score
+
+            # Рост
+            extra_growth = self.state["upgrades"].get("growth", 0)
+            for _ in range(extra_growth):
+                self.snake.append({**self.snake[-1]})
+
+            # Реген
+            regen_lvl = self.state["upgrades"].get("regen", 0)
+            if regen_lvl > 0:
+                self.regen_counter += 1
+                threshold = 30 - regen_lvl*8
+                if self.regen_counter >= threshold:
+                    self.regen_counter = 0
+                    self.notify("❤️ Реген!", C["red"])
+
+            self.spawn_food()
+            gold_chance = 0.08 + self.state["upgrades"].get("golden", 0)*0.02
+            if random.random() < gold_chance:
+                self.spawn_food(golden=True)
+
+            # Дефёрнутое сохранение раз в 5 яблок
+            if self.state["total_apples"] % 5 == 0:
+                self.save_game()
+        else:
+            self.snake.pop()
+
+    def trigger_death(self):
+        self.running = False
+        self.game_over_flag = True
+        self.notify("💀 Конец игры!", C["red"])
+        self.spawn_particles(
+            self.snake[0]["x"]*self.cell + self.canvas_x + self.cell//2,
+            self.snake[0]["y"]*self.cell + self.canvas_y + self.cell//2,
+            C["red"], 20
+        )
+        self.save_game()
+
+    # ═════════════════════════════════════════
+    #  БОЙ С БОССОМ
+    # ═════════════════════════════════════════
+    def start_boss_game(self):
+        mid = GRID // 2
+        self.boss_snake  = [{"x": mid-i, "y": mid} for i in range(3)]
+        self.boss_dir    = (1,0)
+        self.boss_next_dir = (1,0)
+        self.boss_foods  = []
+        self.boss_lives  = 3
+        self.boss_score  = 0
+        self.boss_tick_acc = 0.0
+
+        wave  = self.state.get("boss_wave", 1)
+        bdata = BOSSES[min(wave-1, len(BOSSES)-1)]
+        self.boss_entity = {
+            "hp": bdata["hp"], "max_hp": bdata["hp"],
+            "name": bdata["name"], "color": bdata["color"],
+            "reward": bdata["reward"],
+            "x": 15, "y": 5,
+            "vx": 1, "vy": 1,
+            "move_acc": 0.0,
+            "move_interval": bdata["speed"],
+            "hit_flash": 0,
+        }
+        for _ in range(4):
+            self.spawn_boss_food()
+        self.boss_running = True
+
+    def spawn_boss_food(self):
+        occupied = {(s["x"],s["y"]) for s in self.boss_snake}
+        occupied |= {(f["x"],f["y"]) for f in self.boss_foods}
+        be = self.boss_entity
+        if be:
+            occupied |= {(be["x"],be["y"]), (be["x"]+1,be["y"]),
+                         (be["x"],be["y"]+1), (be["x"]+1,be["y"]+1)}
+        for _ in range(200):
+            x = random.randint(0, GRID-1)
+            y = random.randint(0, GRID-1)
+            if (x,y) not in occupied:
+                self.boss_foods.append({"x":x, "y":y,
+                    "golden": random.random()<0.12,
+                    "anim": random.uniform(0, math.pi*2)})
+                return
+
+    def boss_tick(self, dt):
+        if not self.boss_running:
+            return
+
+        self.boss_tick_acc += dt
+        spd = 0.15
+
+        # Движение босса
+        be = self.boss_entity
+        if be:
+            be["move_acc"] += dt
+            if be["move_acc"] >= be["move_interval"]:
+                be["move_acc"] = 0
+                nx = be["x"] + be["vx"]
+                ny = be["y"] + be["vy"]
+                if nx < 0 or nx >= GRID-1: be["vx"] *= -1; nx = be["x"]+be["vx"]
+                if ny < 0 or ny >= GRID-1: be["vy"] *= -1; ny = be["y"]+be["vy"]
+                if random.random() < 0.2: be["vx"] *= -1
+                if random.random() < 0.2: be["vy"] *= -1
+                be["x"] = max(0, min(GRID-2, nx))
+                be["y"] = max(0, min(GRID-2, ny))
+            if be["hit_flash"] > 0:
+                be["hit_flash"] -= dt * 8
+
+        if self.boss_tick_acc < spd:
+            return
+        self.boss_tick_acc = 0
+
+        self.boss_dir = self.boss_next_dir
+        h = self.boss_snake[0]
+        nx = (h["x"] + self.boss_dir[0]) % GRID
+        ny = (h["y"] + self.boss_dir[1]) % GRID
+
+        # Столкновение с боссом
+        if be and abs(nx-be["x"]) <= 1 and abs(ny-be["y"]) <= 1:
+            self.boss_lose_life()
+            return
+
+        # Столкновение с собой
+        for seg in self.boss_snake[1:]:
+            if seg["x"]==nx and seg["y"]==ny:
+                self.boss_lose_life()
+                return
+
+        self.boss_snake.insert(0, {"x":nx,"y":ny})
+
+        # Съели?
+        eaten = None
+        for f in self.boss_foods:
+            if f["x"]==nx and f["y"]==ny:
+                eaten = f; break
+
+        if eaten:
+            self.boss_foods.remove(eaten)
+            dmg = 5 if eaten["golden"] else 1
+            earned = 10 if eaten["golden"] else 2
+            be["hp"] = max(0, be["hp"] - dmg)
+            be["hit_flash"] = 1.0
+            self.boss_score += earned
+            self.state["apples"] += earned
+            self.state["total_apples"] += earned
+            if len(self.boss_foods) < 3:
+                self.spawn_boss_food()
+            if be["hp"] <= 0:
+                self.boss_defeated()
+                return
+        else:
+            self.boss_snake.pop()
+
+    def boss_lose_life(self):
+        self.boss_lives -= 1
+        if self.boss_lives <= 0:
+            self.boss_running = False
+            self.notify("💀 Поражение в бою!", C["red"])
+            return
+        mid = GRID//2
+        self.boss_snake = [{"x":mid-i,"y":mid} for i in range(3)]
+        self.boss_dir = (1,0)
+        self.boss_next_dir = (1,0)
+        self.boss_foods = []
+        for _ in range(4):
+            self.spawn_boss_food()
+        self.notify(f"❤️ Жизней: {self.boss_lives}", C["red"])
+
+    def boss_defeated(self):
+        self.boss_running = False
+        be = self.boss_entity
+        reward = be["reward"] if be else 50
+        self.state["apples"] += reward
+        self.state["total_apples"] += reward
+        self.state["boss_wins"] = self.state.get("boss_wins", 0) + 1
+        xp_gain = 50
+        self.state["boss_pass_xp"] = self.state.get("boss_pass_xp", 0) + xp_gain
+        wave = self.state.get("boss_wave", 1)
+        self.state["boss_wave"] = (wave % len(BOSSES)) + 1
+        self.notify(f"🏆 Босс повержен! +{reward}🍎 +{xp_gain}XP", C["gold"])
+        self.save_game()
+
+    # ═════════════════════════════════════════
+    #  ГАЧА
+    # ═════════════════════════════════════════
+    def roll_egg(self, egg_type):
+        info = EGG_TYPES.get(egg_type)
+        if not info:
+            return
+        cost = info["cost"]
+        if self.state["apples"] < cost:
+            self.notify("❌ Недостаточно яблок!", C["red"])
+            return
+        self.state["apples"] -= cost
+
+        # Pity
+        self.state["pity_counter"] = self.state.get("pity_counter", 0) + 1
+        if self.state["pity_counter"] >= 30:
+            rarity = "epic"
+            self.state["pity_counter"] = 0
+        else:
+            r = random.random()
+            cum = 0.0
+            rarity = "common"
+            for rar, chance in info["chances"].items():
+                cum += chance
+                if r <= cum:
+                    rarity = rar
+                    break
+
+        # Выбрать питомца данной редкости
+        available = [p for p in PETS if p["rarity"]==rarity]
+        if not available:
+            available = PETS
+        pet = random.choice(available)
+
+        # Дубликат?
+        is_dupe = pet["id"] in self.state["owned_pets"]
+        if is_dupe:
+            bonus = {"common":8,"rare":20,"epic":50,"legendary":100,"mythic":200}.get(rarity,10)
+            self.state["apples"] += bonus
+            self.notify(f"Дубликат! +{bonus}🍎", C["dim"])
+        else:
+            self.state["owned_pets"].append(pet["id"])
+            self.notify(f"✨ {pet['emoji']} {pet['name']} ({rarity.upper()})!", RARITY_COLORS[rarity])
+
+        self.gacha_result = {
+            "pet": pet, "rarity": rarity, "is_dupe": is_dupe
+        }
+        self.gacha_anim = 0.0
+        self.save_game()
+
+    # ═════════════════════════════════════════
+    #  ПОКУПКИ В МАГАЗИНЕ
+    # ═════════════════════════════════════════
+    def buy_upgrade(self, uid):
+        upg = next((u for u in UPGRADES if u["id"]==uid), None)
+        if not upg: return
+        lvl = self.state["upgrades"].get(uid, 0)
+        if lvl >= upg["max"]: return
+        cost = upg["costs"][lvl]
+        if self.state["apples"] < cost:
+            self.notify("❌ Недостаточно яблок!", C["red"]); return
+        self.state["apples"] -= cost
+        self.state["upgrades"][uid] = lvl + 1
+        self.notify(f"✅ {upg['name']} → ур.{lvl+1}", C["accent"])
+        self.save_game()
+
+    def buy_skin(self, sid):
+        skin = next((s for s in SKINS if s["id"]==sid), None)
+        if not skin: return
+        if skin.get("pass_only"): return
+        if sid in self.state["owned_skins"]:
+            self.state["equipped_skin"] = sid
+            return
+        if self.state["apples"] < skin["cost"]:
+            self.notify("❌ Недостаточно яблок!", C["red"]); return
+        self.state["apples"] -= skin["cost"]
+        self.state["owned_skins"].append(sid)
+        self.state["equipped_skin"] = sid
+        self.notify(f"✅ Скин {skin['name']} куплен!", C["accent"])
+        self.save_game()
+
+    def buy_world(self, wid):
+        world = next((w for w in WORLDS if w["id"]==wid), None)
+        if not world: return
+        if wid in self.state["owned_worlds"]:
+            self.state["equipped_world"] = wid
+            return
+        if self.state["apples"] < world["cost"]:
+            self.notify("❌ Недостаточно яблок!", C["red"]); return
+        self.state["apples"] -= world["cost"]
+        self.state["owned_worlds"].append(wid)
+        self.state["equipped_world"] = wid
+        self.notify(f"✅ Мир {world['name']} открыт!", C["blue"])
+        self.save_game()
+
+    def do_prestige(self):
+        if self.state["total_apples"] < 1000:
+            self.notify("Нужно 1000+ яблок всего!", C["red"]); return
+        lvl = self.state["prestige_level"] + 1
+        self.state["prestige_level"] = lvl
+        self.state["prestige_mult"]  = 1.0 + lvl * 0.05
+        # Сброс прогресса
+        for uid in self.state["upgrades"]:
+            self.state["upgrades"][uid] = 0
+        self.state["apples"] = 0
+        self.state["total_apples"] = 0
+        self.notify(f"⭐ Престиж {lvl}! +{lvl*5}% яблок навсегда!", C["gold"])
+        self.save_game()
+        self.reset_game()
+
+    def apply_promo(self):
+        code = self.promo_input.strip().upper()
+        if code in self.state.get("used_promos", []):
+            self.promo_msg = "❌ Уже использован!"
+            return
+        info = PROMO_CODES.get(code)
+        if not info:
+            self.promo_msg = "❌ Неверный промокод!"
+            return
+        if info["type"] == "apples":
+            self.state["apples"] += info["amount"]
+        if "used_promos" not in self.state:
+            self.state["used_promos"] = []
+        self.state["used_promos"].append(code)
+        self.promo_msg = f"✅ {info['desc']}!"
+        self.notify(f"🎁 {info['desc']}", C["purple"])
+        self.save_game()
+        self.promo_input = ""
+
+    # ═════════════════════════════════════════
+    #  РЕНДЕР
+    # ═════════════════════════════════════════
+    def draw_canvas(self):
+        w  = self.world = self.get_world()
+        cs = self.canvas_size
+        cx = self.canvas_x
+        cy = self.canvas_y
+        cl = self.cell
+
+        # Фон
+        canvas_surf = pygame.Surface((cs, cs))
+        canvas_surf.fill(w["bg"])
+
+        # Сетка
+        gc = w["grid"]
+        for i in range(GRID+1):
+            pygame.draw.line(canvas_surf, gc, (i*cl, 0), (i*cl, cs), 1)
+            pygame.draw.line(canvas_surf, gc, (0, i*cl), (cs, i*cl), 1)
+
+        # Частицы (на канвасе)
+        for p in self.particles:
+            p.draw(canvas_surf, -cx, -cy)
+
+        # Еда
+        t = self.food_anim
+        for f in self.foods:
+            fx = f["x"]*cl + cl//2
+            fy = f["y"]*cl + cl//2
+            pulse = math.sin(t * 3 + f["anim"]) * 2
+            r = cl//2 - 3 + pulse
+            if f["golden"]:
+                col = C["gold_food"]
+                # Свечение
+                glow = pygame.Surface((cl*2, cl*2), pygame.SRCALPHA)
+                pygame.draw.circle(glow, (*C["gold"], 40), (cl, cl), int(r*1.8))
+                canvas_surf.blit(glow, (fx-cl, fy-cl))
+                pygame.draw.circle(canvas_surf, (255,240,100), (fx, fy), int(r))
+                pygame.draw.circle(canvas_surf, (255,255,200), (fx-int(r*0.3), fy-int(r*0.3)), max(2,int(r*0.25)))
+            else:
+                pygame.draw.circle(canvas_surf, C["food"], (fx, fy), int(r))
+                pygame.draw.circle(canvas_surf, (255,120,120), (fx-int(r*0.3), fy-int(r*0.3)), max(2,int(r*0.3)))
+
+        # Змейка
+        skin = self.get_skin()
+        draw_snake = self.boss_snake if self.mode == "boss" else self.snake
+        skin_use = skin
+        for i, seg in enumerate(draw_snake):
+            is_head = (i == 0)
+            sx = seg["x"]*cl + 2
+            sy = seg["y"]*cl + 2
+            sw = cl - 4
+            t_ratio = i / max(1, len(draw_snake)-1)
+            c_idx = int(t_ratio * (len(skin_use["body"])-1))
+            color = skin_use["head"] if is_head else skin_use["body"][min(c_idx, len(skin_use["body"])-1)]
+            pygame.draw.rect(canvas_surf, color, (sx,sy,sw,sw), border_radius=5 if is_head else 3)
+            if is_head:
+                # Глаза
+                ex_off = 2 if self.dir[0] != 0 else cl//4
+                ey_off = cl//4 if self.dir[0] != 0 else 2
+                pygame.draw.circle(canvas_surf, (10,10,10),
+                    (seg["x"]*cl + cl//2 + ex_off - 1, seg["y"]*cl + cl//2 - ey_off + 1), 2)
+                pygame.draw.circle(canvas_surf, (10,10,10),
+                    (seg["x"]*cl + cl//2 - ex_off + 1, seg["y"]*cl + cl//2 - ey_off + 1), 2)
+
+        # Босс
+        if self.mode == "boss" and self.boss_entity:
+            be = self.boss_entity
+            bx = be["x"]*cl
+            by = be["y"]*cl
+            bc = be["color"]
+            if be["hit_flash"] > 0:
+                bc = lerp_color(bc, (255,255,255), be["hit_flash"])
+            pygame.draw.rect(canvas_surf, bc, (bx+1, by+1, cl*2-2, cl*2-2), border_radius=8)
+            # HP bar над боссом
+            hp_ratio = be["hp"] / be["max_hp"]
+            pygame.draw.rect(canvas_surf, C["border"], (bx, by-10, cl*2, 8))
+            bar_color = (255,80,80) if hp_ratio < 0.3 else (255,160,0) if hp_ratio < 0.6 else (80,220,80)
+            pygame.draw.rect(canvas_surf, bar_color, (bx, by-10, int(cl*2*hp_ratio), 8))
+            # Имя
+            lbl = fonts.sm.render(be["name"], True, C["white"])
+            canvas_surf.blit(lbl, (bx, by-22))
+
+        self.screen.blit(canvas_surf, (cx, cy))
+
+        # Рамка канваса
+        pygame.draw.rect(self.screen, w["border"],
+                         (cx-2, cy-2, cs+4, cs+4), 2, border_radius=8)
+
+        # Оверлей (меню / геймовер)
+        draw_snake_check = self.boss_snake if self.mode=="boss" else self.snake
+        if not self.running and not (self.mode=="boss" and self.boss_running):
+            ov = pygame.Surface((cs, cs), pygame.SRCALPHA)
+            ov.fill((5, 5, 20, 210))
+            self.screen.blit(ov, (cx, cy))
+
+            if self.game_over_flag:
+                t1 = fonts.xl.render("💀 КОНЕЦ ИГРЫ", True, C["red"])
+                t2 = fonts.md.render(f"Счёт: {self.score}", True, C["white"])
+                t3 = fonts.sm.render("ENTER — играть снова  |  ESC — меню", True, C["dim"])
+                self.screen.blit(t1, t1.get_rect(center=(cx+cs//2, cy+cs//2-40)))
+                self.screen.blit(t2, t2.get_rect(center=(cx+cs//2, cy+cs//2+0)))
+                self.screen.blit(t3, t3.get_rect(center=(cx+cs//2, cy+cs//2+36)))
+            else:
+                t1 = fonts.xxl.render("🐍 SNAKE DELUXE", True, C["accent"])
+                t2 = fonts.md.render("ENTER — начать  |  WASD / Стрелки", True, C["text"])
+                t3 = fonts.sm.render(f"🍎 {self.state['apples']}  |  ⭐ Престиж {self.state['prestige_level']}", True, C["gold"])
+                self.screen.blit(t1, t1.get_rect(center=(cx+cs//2, cy+cs//2-50)))
+                self.screen.blit(t2, t2.get_rect(center=(cx+cs//2, cy+cs//2+0)))
+                self.screen.blit(t3, t3.get_rect(center=(cx+cs//2, cy+cs//2+36)))
+
+        elif self.paused:
+            ov = pygame.Surface((cs, cs), pygame.SRCALPHA)
+            ov.fill((5,5,20,170))
+            self.screen.blit(ov, (cx, cy))
+            t = fonts.xl.render("⏸ ПАУЗА", True, C["yellow"] if hasattr(C,"yellow") else C["gold"])
+            self.screen.blit(t, t.get_rect(center=(cx+cs//2, cy+cs//2)))
+
+    def draw_topbar(self):
+        w, h = self.screen.get_size()
+        pygame.draw.rect(self.screen, C["panel"], (0, 0, w, 56))
+        pygame.draw.line(self.screen, C["border"], (0, 56), (w, 56), 1)
+
+        # Лого
+        logo = fonts.lg.render("🐍 SNAKE DELUXE", True, C["accent"])
+        self.screen.blit(logo, (12, 16))
+
+        # HUD
+        chips = [
+            (f"СЧЁТ {self.score}", C["white"]),
+            (f"🍎 {self.state['apples']}", C["accent"]),
+            (f"🏆 {self.state['best_score']}", C["gold"]),
+            (f"★{self.state['prestige_level']}", C["purple"]),
+        ]
+        x = 300
+        for text, color in chips:
+            surf = fonts.hud.render(text, True, color)
+            rct  = surf.get_rect(midleft=(x, 28))
+            bg   = pygame.Rect(rct.x-6, rct.y-4, rct.w+12, rct.h+8)
+            draw_rounded_rect(self.screen, C["panel"], bg, 6, 1, C["border"])
+            self.screen.blit(surf, rct)
+            x += rct.w + 24
+
+        # Кнопки справа
+        btns = [
+            ("⚔️ БОСС",    "boss",   C["red"]),
+            ("🥚 ГАЧА",    "gacha",  C["pink"]),
+            ("🎁 ПРОМО",   "promo",  C["purple"]),
+            ("🔄 РЕСТАРТ", "restart",C["dim"]),
+        ]
+        self.topbar_btns = []
+        bx = w - 20
+        for label, action, col in reversed(btns):
+            surf = fonts.sm.render(label, True, col)
+            bw   = surf.get_width() + 16
+            bx  -= bw
+            bg   = pygame.Rect(bx, 12, bw, 32)
+            draw_rounded_rect(self.screen, C["panel"], bg, 8, 1, col)
+            self.screen.blit(surf, surf.get_rect(center=bg.center))
+            self.topbar_btns.append((bg, action))
+            bx -= 8
+
+    def draw_shop(self):
+        w, h = self.screen.get_size()
+        sx, sy = 0, 57
+        sw, sh = SHOP_W, h - 57
+
+        pygame.draw.rect(self.screen, C["panel"], (sx, sy, sw, sh))
+        pygame.draw.line(self.screen, C["border"], (sw, sy), (sw, h), 1)
+
+        # Заголовок
+        title = fonts.md.render("🏪 МАГАЗИН", True, C["accent"])
+        self.screen.blit(title, (10, sy+8))
+
+        # Табы
+        tabs = [
+            ("АПГ",  "upgrades"),
+            ("МИР",  "worlds"),
+            ("СКИН", "skins"),
+            ("ПЕТ",  "pets"),
+            ("ПРЕСТ","prestige"),
+        ]
+        self.shop_tab_rects = []
+        tx = 6
+        for label, tid in tabs:
+            is_on = self.shop_tab == tid
+            col   = C["accent"] if is_on else C["dim"]
+            surf  = fonts.sm.render(label, True, col)
+            rct   = pygame.Rect(tx, sy+28, surf.get_width()+8, 20)
+            if is_on:
+                draw_rounded_rect(self.screen, (20,40,20), rct, 4)
+            pygame.draw.rect(self.screen, col, rct, 1, border_radius=4)
+            self.screen.blit(surf, (tx+4, sy+30))
+            self.shop_tab_rects.append((rct, tid))
+            tx += surf.get_width() + 12
+
+        content_y = sy + 54
+        self.shop_item_rects = []
+        y = content_y - self.shop_scroll
+
+        if self.shop_tab == "upgrades":
+            for upg in UPGRADES:
+                lvl  = self.state["upgrades"].get(upg["id"], 0)
+                maxed = lvl >= upg["max"]
+                cost  = upg["costs"][lvl] if not maxed else 0
+                can   = not maxed and self.state["apples"] >= cost
+
+                card_h = 64
+                if y + card_h > content_y and y < h:
+                    cr = pygame.Rect(4, y, sw-8, card_h)
+                    bc = C["border"] if not can else C["accent"]
+                    draw_rounded_rect(self.screen, C["bg"], cr, 8, 1, bc)
+
+                    # Название
+                    nm = fonts.sm.render(upg["name"], True, C["white"] if not maxed else C["accent"])
+                    self.screen.blit(nm, (10, y+4))
+
+                    # Уровень
+                    lv_txt = f"{lvl}/{upg['max']}"
+                    lv_s = fonts.sm.render(lv_txt, True, C["gold"])
+                    self.screen.blit(lv_s, (sw-lv_s.get_width()-8, y+4))
+
+                    # Описание
+                    dc = fonts.sm.render(upg["desc"], True, C["dim"])
+                    self.screen.blit(dc, (10, y+20))
+
+                    # Кнопка
+                    if not maxed:
+                        btn_txt = f"🍎{cost}" if can else f"🔒{cost}"
+                        btn_col = C["accent"] if can else C["dim"]
+                        bs = fonts.sm.render(btn_txt, True, btn_col)
+                        br = pygame.Rect(10, y+38, sw-20, 20)
+                        draw_rounded_rect(self.screen, (20,30,20) if can else C["panel"], br, 6, 1, btn_col)
+                        self.screen.blit(bs, bs.get_rect(center=br.center))
+                        self.shop_item_rects.append((br, "upgrade", upg["id"]))
+                    else:
+                        ok_s = fonts.sm.render("✓ МАКС", True, C["accent"])
+                        br = pygame.Rect(10, y+38, sw-20, 20)
+                        draw_rounded_rect(self.screen, (10,30,10), br, 6)
+                        self.screen.blit(ok_s, ok_s.get_rect(center=br.center))
+
+                y += card_h + 4
+
+        elif self.shop_tab == "worlds":
+            for world in WORLDS:
+                owned = world["id"] in self.state.get("owned_worlds", [])
+                equipped = world["id"] == self.state.get("equipped_world","classic")
+                card_h = 72
+                if y + card_h > content_y and y < h:
+                    cr = pygame.Rect(4, y, sw-8, card_h)
+                    bc = C["accent"] if equipped else (C["blue"] if owned else C["border"])
+                    draw_rounded_rect(self.screen, C["bg"], cr, 8, 1, bc)
+                    # Цветная полоска мира
+                    pygame.draw.rect(self.screen, world["border"], (4, y, 5, card_h), border_radius=8)
+                    nm = fonts.sm.render(world["name"], True, C["white"])
+                    self.screen.blit(nm, (16, y+5))
+                    dc = fonts.sm.render(world["desc"] if "desc" in world else f"+{int((world['apple_mult']-1)*100)}% яблок", True, C["dim"])
+                    self.screen.blit(dc, (16, y+22))
+                    # Кнопка
+                    if equipped:
+                        bs = fonts.sm.render("✓ НАДЕТ", True, C["accent"])
+                        br = pygame.Rect(10, y+44, sw-20, 22)
+                        draw_rounded_rect(self.screen, (10,30,10), br, 6)
+                        self.screen.blit(bs, bs.get_rect(center=br.center))
+                    elif owned:
+                        bs = fonts.sm.render("НАДЕТЬ", True, C["blue"])
+                        br = pygame.Rect(10, y+44, sw-20, 22)
+                        draw_rounded_rect(self.screen, C["panel"], br, 6, 1, C["blue"])
+                        self.screen.blit(bs, bs.get_rect(center=br.center))
+                        self.shop_item_rects.append((br, "world", world["id"]))
+                    else:
+                        can = self.state["apples"] >= world["cost"]
+                        bs = fonts.sm.render(f"🍎{world['cost']}", True, C["accent"] if can else C["dim"])
+                        br = pygame.Rect(10, y+44, sw-20, 22)
+                        draw_rounded_rect(self.screen, (20,30,20) if can else C["panel"], br, 6, 1, C["accent"] if can else C["dim"])
+                        self.screen.blit(bs, bs.get_rect(center=br.center))
+                        self.shop_item_rects.append((br, "world", world["id"]))
+                y += card_h + 4
+
+        elif self.shop_tab == "skins":
+            for skin in SKINS:
+                owned = skin["id"] in self.state.get("owned_skins", [])
+                equipped = skin["id"] == self.state.get("equipped_skin","classic")
+                card_h = 68
+                if y + card_h > content_y and y < h:
+                    cr = pygame.Rect(4, y, sw-8, card_h)
+                    bc = C["accent"] if equipped else (C["cyan"] if "cyan" in C and owned else C["border"])
+                    draw_rounded_rect(self.screen, C["bg"], cr, 8, 1, bc)
+                    # Превью цветов
+                    for i, col in enumerate(skin["body"][:3]):
+                        pygame.draw.rect(self.screen, col, (10+i*18, y+5, 14, 14), border_radius=3)
+                    pygame.draw.rect(self.screen, skin["head"], (10+3*18+4, y+5, 14, 14), border_radius=3)
+                    nm = fonts.sm.render(skin["name"], True, C["white"])
+                    self.screen.blit(nm, (10, y+23))
+                    if skin.get("pass_only"):
+                        ps = fonts.sm.render("🎫 Боевой пасс", True, C["gold"])
+                        self.screen.blit(ps, (10, y+38))
+                    elif equipped:
+                        bs = fonts.sm.render("✓ НАДЕТ", True, C["accent"])
+                        br = pygame.Rect(10, y+40, sw-20, 22)
+                        draw_rounded_rect(self.screen, (10,30,10), br, 6)
+                        self.screen.blit(bs, bs.get_rect(center=br.center))
+                    elif owned:
+                        bs = fonts.sm.render("НАДЕТЬ", True, C["blue"])
+                        br = pygame.Rect(10, y+40, sw-20, 22)
+                        draw_rounded_rect(self.screen, C["panel"], br, 6, 1, C["blue"])
+                        self.screen.blit(bs, bs.get_rect(center=br.center))
+                        self.shop_item_rects.append((br, "skin", skin["id"]))
+                    else:
+                        can = self.state["apples"] >= skin["cost"]
+                        bs = fonts.sm.render(f"🍎{skin['cost']}", True, C["accent"] if can else C["dim"])
+                        br = pygame.Rect(10, y+40, sw-20, 22)
+                        draw_rounded_rect(self.screen, (20,30,20) if can else C["panel"], br, 6, 1, C["accent"] if can else C["dim"])
+                        self.screen.blit(bs, bs.get_rect(center=br.center))
+                        self.shop_item_rects.append((br, "skin", skin["id"]))
+                y += card_h + 4
+
+        elif self.shop_tab == "pets":
+            owned_pets = [p for p in PETS if p["id"] in self.state.get("owned_pets",[])]
+            if not owned_pets:
+                t = fonts.sm.render("Нет питомцев.", True, C["dim"])
+                self.screen.blit(t, (10, content_y+10))
+                t2 = fonts.sm.render("Открывай яйца!", True, C["pink"])
+                self.screen.blit(t2, (10, content_y+28))
+            for pet in owned_pets:
+                active = pet["id"] in self.state.get("active_pets",[])
+                rc = RARITY_COLORS.get(pet["rarity"], C["white"])
+                card_h = 54
+                if y + card_h > content_y and y < h:
+                    cr = pygame.Rect(4, y, sw-8, card_h)
+                    draw_rounded_rect(self.screen, (15,10,25) if active else C["bg"], cr, 8, 1, rc)
+                    em = fonts.xl.render(pet["emoji"], True, rc)
+                    self.screen.blit(em, (8, y+8))
+                    nm = fonts.sm.render(pet["name"], True, C["white"])
+                    self.screen.blit(nm, (40, y+6))
+                    bf = fonts.sm.render(pet["buff"], True, rc)
+                    self.screen.blit(bf, (40, y+22))
+                    btn_txt = "▶ УБРАТЬ" if active else "▶ НАДЕТЬ"
+                    btn_col = C["red"] if active else C["accent"]
+                    bs = fonts.sm.render(btn_txt, True, btn_col)
+                    br = pygame.Rect(10, y+36, sw-20, 14)
+                    self.screen.blit(bs, bs.get_rect(center=br.center))
+                    self.shop_item_rects.append((cr, "pet_toggle", pet["id"]))
+                y += card_h + 4
+
+        elif self.shop_tab == "prestige":
+            px = self.state["prestige_level"]
+            mult = self.state.get("prestige_mult", 1.0)
+            t1 = fonts.md.render(f"★ Уровень: {px}", True, C["gold"])
+            t2 = fonts.md.render(f"Множитель: ×{mult:.2f}", True, C["accent"])
+            t3 = fonts.sm.render(f"Всего яблок: {self.state['total_apples']}", True, C["text"])
+            t4 = fonts.sm.render("Нужно: 1000+ яблок", True, C["dim"])
+            self.screen.blit(t1, (10, content_y+10))
+            self.screen.blit(t2, (10, content_y+32))
+            self.screen.blit(t3, (10, content_y+54))
+            self.screen.blit(t4, (10, content_y+76))
+
+            can = self.state["total_apples"] >= 1000
+            br  = pygame.Rect(8, content_y+105, sw-16, 36)
+            col = C["gold"] if can else C["dim"]
+            draw_rounded_rect(self.screen, (30,25,0) if can else C["panel"], br, 10, 1, col)
+            bt = fonts.md.render("⭐ ПРЕСТИЖ", True, col)
+            self.screen.blit(bt, bt.get_rect(center=br.center))
+            self.shop_item_rects.append((br, "prestige", None))
+
+    def draw_stats(self):
+        w, h = self.screen.get_size()
+        sx = w - STATS_W
+        pygame.draw.rect(self.screen, C["panel"], (sx, 57, STATS_W, h-57))
+        pygame.draw.line(self.screen, C["border"], (sx, 57), (sx, h), 1)
+
+        title = fonts.md.render("📊 СТАТИСТИКА", True, C["gold"])
+        self.screen.blit(title, (sx+8, 65))
+
+        world = self.get_world()
+        skin  = self.get_skin()
+        speed_ms = self.get_speed_ms()
+
+        rows = [
+            ("Престиж",  f"★{self.state['prestige_level']} +{int((self.state.get('prestige_mult',1)-1)*100)}%"),
+            ("Скор.",    f"{1000/max(1,speed_ms):.1f}/с"),
+            ("Длина",    str(len(self.snake))),
+            ("Яблок/т",  f"×{self.get_pet_apple_mult():.2f}"),
+            ("Стены",    "ПРОХОД" if self.has_wall_pass() else "НЕТ"),
+            ("Всего",    str(self.state["total_apples"])),
+            ("Мир",      world["name"]),
+            ("Скин",     skin["name"]),
+            ("Питомцев", str(len(self.state.get("owned_pets",[])))),
+            ("Босс вол.",str(self.state.get("boss_wave",1))),
+            ("Пасс XP",  str(self.state.get("boss_pass_xp",0))),
+        ]
+
+        y = 88
+        for label, val in rows:
+            lbl_s = fonts.sm.render(label, True, C["dim"])
+            val_s = fonts.sm.render(val, True, C["accent"] if "ПРОХОД" in val else C["text"])
+            self.screen.blit(lbl_s, (sx+6, y))
+            self.screen.blit(val_s, (sx + STATS_W - val_s.get_width() - 6, y))
+            y += 18
+
+        # Активные питомцы
+        y += 8
+        pet_title = fonts.sm.render("🐾 АКТИВНЫЕ", True, C["gold"])
+        self.screen.blit(pet_title, (sx+6, y))
+        y += 18
+        for pid in self.state.get("active_pets",[])[:4]:
+            pet = next((p for p in PETS if p["id"]==pid), None)
+            if pet:
+                em = fonts.sm.render(f"{pet['emoji']} {pet['name'][:8]}", True, RARITY_COLORS.get(pet["rarity"],C["white"]))
+                self.screen.blit(em, (sx+6, y))
+                y += 16
+
+        # Комбо
+        if self.combo_timer > 0 and self.combo > 1:
+            y += 8
+            combo_col = lerp_color(C["accent"], C["gold"], min(1, self.combo/20))
+            cm = fonts.lg.render(f"×{self.combo} КОМБО!", True, combo_col)
+            self.screen.blit(cm, (sx+4, y))
+
+    def draw_notifications(self):
+        y = 65
+        for n in self.notifications:
+            alpha = min(255, int(n["timer"] * 200))
+            surf = fonts.md.render(n["text"], True, n["color"])
+            x = self.canvas_x + self.canvas_size//2 - surf.get_width()//2
+            bg = pygame.Rect(x-6, y-2, surf.get_width()+12, surf.get_height()+4)
+            s2 = pygame.Surface((bg.w, bg.h), pygame.SRCALPHA)
+            s2.fill((*C["panel"], min(220, alpha)))
+            self.screen.blit(s2, bg.topleft)
+            self.screen.blit(surf, (x, y))
+            y += surf.get_height() + 4
+
+    def draw_boss_hud(self):
+        if not self.boss_entity:
+            return
+        w, h = self.screen.get_size()
+        be = self.boss_entity
+
+        # HP bar
+        bw = self.canvas_size - 20
+        bh = 14
+        bx = self.canvas_x + 10
+        by = self.canvas_y - 24
+        ratio = be["hp"] / be["max_hp"]
+        pygame.draw.rect(self.screen, C["border"], (bx-1, by-1, bw+2, bh+2), border_radius=6)
+        pygame.draw.rect(self.screen, (40,0,0), (bx, by, bw, bh), border_radius=5)
+        bc = (255,80,80) if ratio < 0.3 else (255,160,0) if ratio < 0.6 else (80,220,80)
+        pygame.draw.rect(self.screen, bc, (bx, by, int(bw*ratio), bh), border_radius=5)
+        nm = fonts.sm.render(f"{be['name']}  {be['hp']}/{be['max_hp']}HP", True, C["white"])
+        self.screen.blit(nm, (bx+4, by+1))
+        lives_txt = fonts.md.render(f"❤️×{self.boss_lives}  🍎{self.boss_score}", True, C["red"])
+        self.screen.blit(lives_txt, (bx+bw-lives_txt.get_width()-4, by+1))
+
+    def draw_gacha_screen(self):
+        w, h = self.screen.get_size()
+        ov = pygame.Surface((w, h), pygame.SRCALPHA)
+        ov.fill((0,0,0,200))
+        self.screen.blit(ov, (0,0))
+
+        # Заголовок
+        title = fonts.xxl.render("🥚 ЯЙЦА С ПИТОМЦАМИ", True, C["pink"])
+        self.screen.blit(title, title.get_rect(center=(w//2, 60)))
+
+        # Карточки яиц
+        egg_types = ["basic","rare","epic","mythic"]
+        egg_names = {"basic":"Обычное","rare":"Редкое","epic":"Эпическое","mythic":"Мифическое"}
+        egg_colors= {"basic":C["white"],"rare":C["blue"],"epic":C["purple"],"mythic":C["pink"]}
+        cw_total  = len(egg_types) * 200 + (len(egg_types)-1)*20
+        cx_start  = w//2 - cw_total//2
+        self.gacha_btns = []
+
+        for i, etype in enumerate(egg_types):
+            info  = EGG_TYPES[etype]
+            col   = egg_colors[etype]
+            ex    = cx_start + i*220
+            ey    = 100
+            card  = pygame.Rect(ex, ey, 190, 260)
+            draw_rounded_rect(self.screen, C["panel"], card, 14, 2, col)
+            # Яйцо
+            em = fonts.xxl.render("🥚", True, col)
+            self.screen.blit(em, em.get_rect(center=(ex+95, ey+60)))
+            # Название
+            nm = fonts.md.render(egg_names[etype], True, col)
+            self.screen.blit(nm, nm.get_rect(center=(ex+95, ey+110)))
+            # Шансы
+            y_ch = ey+135
+            for rar, chance in info["chances"].items():
+                if chance > 0:
+                    rc = RARITY_COLORS[rar]
+                    t = fonts.sm.render(f"{rar.capitalize()} {int(chance*100)}%", True, rc)
+                    self.screen.blit(t, t.get_rect(center=(ex+95, y_ch)))
+                    y_ch += 16
+            # Кнопка
+            can = self.state["apples"] >= info["cost"]
+            btn = pygame.Rect(ex+10, ey+220, 170, 32)
+            draw_rounded_rect(self.screen, (30,15,30) if can else C["panel"], btn, 8, 1, col if can else C["dim"])
+            bt = fonts.md.render(f"🍎{info['cost']}", True, col if can else C["dim"])
+            self.screen.blit(bt, bt.get_rect(center=btn.center))
+            self.gacha_btns.append((btn, etype))
+
+        # Результат
+        if self.gacha_result:
+            pet  = self.gacha_result["pet"]
+            rar  = self.gacha_result["rarity"]
+            rc   = RARITY_COLORS[rar]
+            ry   = 390
+            t1   = fonts.xl.render(f"{pet['emoji']} {pet['name']}", True, rc)
+            t2   = fonts.md.render(f"Редкость: {rar.upper()}", True, rc)
+            t3   = fonts.md.render(pet["buff"], True, C["white"])
+            t4   = fonts.sm.render("Дубликат! Яблоки возвращены." if self.gacha_result["is_dupe"] else "✨ НОВЫЙ ПИТОМЕЦ!", True, C["gold"])
+            self.screen.blit(t1, t1.get_rect(center=(w//2, ry)))
+            self.screen.blit(t2, t2.get_rect(center=(w//2, ry+36)))
+            self.screen.blit(t3, t3.get_rect(center=(w//2, ry+60)))
+            self.screen.blit(t4, t4.get_rect(center=(w//2, ry+84)))
+
+        # Кнопка закрыть
+        close_btn = pygame.Rect(w//2-60, h-60, 120, 36)
+        draw_rounded_rect(self.screen, C["panel"], close_btn, 10, 1, C["red"])
+        ct = fonts.md.render("✕ ЗАКРЫТЬ", True, C["red"])
+        self.screen.blit(ct, ct.get_rect(center=close_btn.center))
+        self.gacha_close_btn = close_btn
+
+    def draw_promo_screen(self):
+        w, h = self.screen.get_size()
+        ov = pygame.Surface((w, h), pygame.SRCALPHA)
+        ov.fill((0,0,0,210))
+        self.screen.blit(ov, (0,0))
+
+        panel = pygame.Rect(w//2-250, h//2-180, 500, 360)
+        draw_rounded_rect(self.screen, C["panel"], panel, 16, 2, C["purple"])
+
+        t = fonts.xl.render("🎁 ПРОМОКОД", True, C["purple"])
+        self.screen.blit(t, t.get_rect(center=(w//2, h//2-150)))
+        d = fonts.sm.render("Введи промокод для получения бонусов", True, C["dim"])
+        self.screen.blit(d, d.get_rect(center=(w//2, h//2-110)))
+
+        # Поле ввода
+        inp_rect = pygame.Rect(w//2-200, h//2-80, 400, 44)
+        draw_rounded_rect(self.screen, (15,10,25), inp_rect, 10, 2, C["purple"])
+        inp_surf = fonts.lg.render(self.promo_input + "|", True, C["white"])
+        self.screen.blit(inp_surf, inp_surf.get_rect(midleft=(inp_rect.x+12, inp_rect.centery)))
+
+        # Быстрые коды
+        y = h//2 - 20
+        available = [c for c in PROMO_CODES if c not in self.state.get("used_promos",[])]
+        hint = fonts.sm.render("Коды: " + "  ".join(available[:4]), True, C["dim"])
+        self.screen.blit(hint, hint.get_rect(center=(w//2, y)))
+
+        # Сообщение
+        if self.promo_msg:
+            col = C["accent"] if "✅" in self.promo_msg else C["red"]
+            ms = fonts.md.render(self.promo_msg, True, col)
+            self.screen.blit(ms, ms.get_rect(center=(w//2, h//2+14)))
+
+        # Кнопки
+        apply_btn = pygame.Rect(w//2-210, h//2+44, 190, 36)
+        close_btn = pygame.Rect(w//2+20,  h//2+44, 190, 36)
+        draw_rounded_rect(self.screen, (10,30,10), apply_btn, 10, 1, C["accent"])
+        draw_rounded_rect(self.screen, C["panel"],   close_btn, 10, 1, C["red"])
+        at = fonts.md.render("▶ ПРИМЕНИТЬ", True, C["accent"])
+        ct = fonts.md.render("✕ ЗАКРЫТЬ",   True, C["red"])
+        self.screen.blit(at, at.get_rect(center=apply_btn.center))
+        self.screen.blit(ct, ct.get_rect(center=close_btn.center))
+        self.promo_apply_btn = apply_btn
+        self.promo_close_btn = close_btn
+
+    # ═════════════════════════════════════════
+    #  ВВОД
+    # ═════════════════════════════════════════
+    def handle_event(self, event):
+        if event.type == pygame.QUIT:
+            self.save_game()
+            pygame.quit()
+            sys.exit()
+
+        if event.type == pygame.VIDEORESIZE:
+            self.screen = pygame.display.set_mode(event.size, pygame.RESIZABLE)
+            self.recalc_layout()
+
+        if event.type == pygame.KEYDOWN:
+            # Промокод — захват символов
+            if self.mode == "promo":
+                if event.key == pygame.K_RETURN:
+                    self.apply_promo()
+                elif event.key == pygame.K_BACKSPACE:
+                    self.promo_input = self.promo_input[:-1]
+                elif event.key == pygame.K_ESCAPE:
+                    self.mode = "game"
+                else:
+                    if len(self.promo_input) < 20:
+                        self.promo_input += event.unicode
+                return
+
+            if event.key == pygame.K_ESCAPE:
+                if self.mode in ("gacha","promo","boss"):
+                    self.mode = "game"
+                else:
+                    self.running = False
+                return
+
+            if self.mode == "boss":
+                self.handle_boss_keys(event.key)
+                return
+
+            if event.key == pygame.K_RETURN:
+                if self.game_over_flag:
+                    self.reset_game()
+                else:
+                    self.running = True
+                    self.game_over_flag = False
+            if event.key == pygame.K_p or event.key == pygame.K_SPACE:
+                if self.running:
+                    self.paused = not self.paused
+
+            # Направление
+            key_dir = {
+                pygame.K_UP: (0,-1), pygame.K_w: (0,-1),
+                pygame.K_DOWN: (0,1), pygame.K_s: (0,1),
+                pygame.K_LEFT: (-1,0), pygame.K_a: (-1,0),
+                pygame.K_RIGHT: (1,0), pygame.K_d: (1,0),
+            }
+            if event.key in key_dir:
+                nd = key_dir[event.key]
+                # Нельзя разворачиваться
+                if not (nd[0] == -self.dir[0] and nd[1] == -self.dir[1]):
+                    self.next_dir = nd
+                if not self.running and not self.game_over_flag:
+                    self.running = True
+
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            mx, my = event.pos
+
+            # Топбар кнопки
+            if hasattr(self, "topbar_btns"):
+                for rect, action in self.topbar_btns:
+                    if rect.collidepoint(mx, my):
+                        if action == "boss":
+                            self.mode = "boss"
+                            if not self.boss_running:
+                                self.start_boss_game()
+                        elif action == "gacha":
+                            self.mode = "gacha"
+                        elif action == "promo":
+                            self.mode = "promo"
+                            self.promo_msg = ""
+                        elif action == "restart":
+                            self.reset_game()
+                        return
+
+            # Модальные экраны
+            if self.mode == "gacha":
+                if hasattr(self, "gacha_btns"):
+                    for btn, etype in self.gacha_btns:
+                        if btn.collidepoint(mx, my):
+                            self.roll_egg(etype)
+                            return
+                if hasattr(self, "gacha_close_btn") and self.gacha_close_btn.collidepoint(mx, my):
+                    self.mode = "game"
+                    return
+
+            if self.mode == "promo":
+                if hasattr(self, "promo_apply_btn") and self.promo_apply_btn.collidepoint(mx, my):
+                    self.apply_promo()
+                    return
+                if hasattr(self, "promo_close_btn") and self.promo_close_btn.collidepoint(mx, my):
+                    self.mode = "game"
+                    return
+
+            # Табы магазина
+            if hasattr(self, "shop_tab_rects") and self.mode != "boss":
+                for rect, tid in self.shop_tab_rects:
+                    if rect.collidepoint(mx, my):
+                        self.shop_tab = tid
+                        self.shop_scroll = 0
+                        return
+
+            # Элементы магазина
+            if hasattr(self, "shop_item_rects") and self.mode != "boss":
+                for rect, action, iid in self.shop_item_rects:
+                    if rect.collidepoint(mx, my):
+                        if action == "upgrade":
+                            self.buy_upgrade(iid)
+                        elif action == "skin":
+                            self.buy_skin(iid)
+                        elif action == "world":
+                            self.buy_world(iid)
+                        elif action == "prestige":
+                            self.do_prestige()
+                        elif action == "pet_toggle":
+                            if iid in self.state.get("active_pets",[]):
+                                self.state["active_pets"].remove(iid)
+                            else:
+                                self.state.setdefault("active_pets",[]).append(iid)
+                            self.save_game()
+                        return
+
+        if event.type == pygame.MOUSEWHEEL and self.mode != "boss":
+            mx, _ = pygame.mouse.get_pos()
+            if mx < SHOP_W:
+                self.shop_scroll = max(0, self.shop_scroll - event.y * 20)
+
+    def handle_boss_keys(self, key):
+        key_dir = {
+            pygame.K_UP:(0,-1), pygame.K_w:(0,-1),
+            pygame.K_DOWN:(0,1), pygame.K_s:(0,1),
+            pygame.K_LEFT:(-1,0), pygame.K_a:(-1,0),
+            pygame.K_RIGHT:(1,0), pygame.K_d:(1,0),
+        }
+        if key in key_dir:
+            nd = key_dir[key]
+            if not (nd[0]==-self.boss_dir[0] and nd[1]==-self.boss_dir[1]):
+                self.boss_next_dir = nd
+            if not self.boss_running:
+                self.start_boss_game()
+        if key == pygame.K_ESCAPE:
+            self.mode = "game"
+
+    # ═════════════════════════════════════════
+    #  ГЛАВНЫЙ ЦИКЛ
+    # ═════════════════════════════════════════
+    def run(self):
+        while True:
+            dt = self.clock.tick(FPS) / 1000.0
+
+            for event in pygame.event.get():
+                self.handle_event(event)
+
+            # Обновление анимаций
+            self.anim_t   += dt
+            self.food_anim+= dt
+            self.idle_anim+= dt
+
+            # Таймер комбо
+            if self.combo_timer > 0:
+                self.combo_timer -= dt
+                if self.combo_timer <= 0:
+                    self.combo = 0
+
+            # Уведомления
+            self.notifications = [n for n in self.notifications if n["timer"] > 0]
+            for n in self.notifications:
+                n["timer"] -= dt
+
+            # Частицы
+            for p in self.particles:
+                p.update(dt)
+            self.particles = [p for p in self.particles if p.life > 0]
+
+            # Тик игры
+            if self.mode != "boss":
+                if self.running and not self.paused and not self.game_over_flag:
+                    self.tick_acc += dt * 1000
+                    spd = self.get_speed_ms()
+                    while self.tick_acc >= spd:
+                        self.tick_acc -= spd
+                        self.game_tick()
+
+            # Тик босса
+            if self.mode == "boss" and self.boss_running:
+                self.boss_tick(dt)
+
+            # ── РИСОВАНИЕ
+            w, h = self.screen.get_size()
+            self.screen.fill(C["bg"])
+
+            self.draw_topbar()
+
+            if self.mode == "gacha":
+                self.draw_gacha_screen()
+            elif self.mode == "promo":
+                self.draw_shop()
+                self.draw_canvas()
+                self.draw_stats()
+                self.draw_promo_screen()
+            elif self.mode == "boss":
+                self.draw_shop()
+                # Рисуем босс-канвас
+                self.draw_canvas()
+                self.draw_boss_hud()
+                self.draw_stats()
+                # Оверлей если не запущен
+                if not self.boss_running:
+                    cx, cy = self.canvas_x, self.canvas_y
+                    cs = self.canvas_size
+                    ov = pygame.Surface((cs, cs), pygame.SRCALPHA)
+                    ov.fill((10,0,0,200))
+                    self.screen.blit(ov, (cx, cy))
+                    t1 = fonts.xl.render("⚔️ БОЙ С БОССОМ", True, C["red"])
+                    t2 = fonts.md.render("ENTER — начать", True, C["text"])
+                    be_idx = min(self.state.get("boss_wave",1)-1, len(BOSSES)-1)
+                    t3 = fonts.md.render(f"Следующий: {BOSSES[be_idx]['name']}", True, C["white"])
+                    t4 = fonts.sm.render("ESC — вернуться", True, C["dim"])
+                    self.screen.blit(t1, t1.get_rect(center=(cx+cs//2, cy+cs//2-60)))
+                    self.screen.blit(t2, t2.get_rect(center=(cx+cs//2, cy+cs//2-10)))
+                    self.screen.blit(t3, t3.get_rect(center=(cx+cs//2, cy+cs//2+20)))
+                    self.screen.blit(t4, t4.get_rect(center=(cx+cs//2, cy+cs//2+50)))
+                    # ENTER запускает босс
+                    keys = pygame.key.get_pressed()
+                    if keys[pygame.K_RETURN]:
+                        self.start_boss_game()
+            else:
+                self.draw_shop()
+                self.draw_canvas()
+                self.draw_stats()
+
+            self.draw_notifications()
+
+            # Копирайт
+            cr = fonts.sm.render("Snake Deluxe  |  Python/Pygame", True, C["dim"])
+            self.screen.blit(cr, (w - cr.get_width() - 6, h - 16))
+
+            pygame.display.flip()
+
+
+# ──────────────────────────────────────────────
+#  ТОЧКА ВХОДА
+# ──────────────────────────────────────────────
+if __name__ == "__main__":
+    game = SnakeDeluxe()
+    game.run()
